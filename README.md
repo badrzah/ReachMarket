@@ -1,5 +1,13 @@
 # ReachGTM
 
+[![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.136-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-1.2-1C3C3C?style=flat-square)](https://langchain-ai.github.io/langgraph/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL%2016-pgvector%20%2B%20RLS-4169E1?style=flat-square&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
+
 **AI-powered multi-agent Go-To-Market strategy platform.**  
 Research → Strategy → Content. In minutes, not weeks.
 
@@ -7,9 +15,9 @@ Research → Strategy → Content. In minutes, not weeks.
 
 ## What is ReachGTM?
 
-ReachGTM automates the GTM strategy pipeline that currently requires a marketing team, a sales consultant, and a copywriter working for days. You describe your company. Five AI agents — Research, Strategy, Content, Brand Alignment, and an Orchestrator — collaborate to produce a full GTM strategy: market research, ICP definition, value propositions, competitive battlecards, cold email sequences, and LinkedIn posts.
+ReachGTM automates the Go-To-Market strategy pipeline that typically requires a marketing team, a sales consultant, and a copywriter working for days. You describe your company and upload your brand docs; **five AI agents** — **Orchestrator, Research, Strategy, Content, and Brand Alignment** — collaborate to produce a complete GTM strategy: market research, ICP definition, value propositions, competitive battlecards, cold email sequences, and LinkedIn posts.
 
-Unlike ChatGPT (one-shot prompts) or Jasper (template-based), ReachGTM uses a stateful multi-agent graph with persistent memory, RAG-based brand validation, and real-time streaming. Unlike HubSpot, it's a strategy tool, not a CRM.
+Unlike one-shot prompting tools or template generators, ReachGTM uses a **stateful LangGraph multi-agent workflow** with persistent tenant memory, **pgvector RAG-based brand validation**, PostgreSQL **Row-Level Security**, and **real-time SSE streaming**.
 
 ---
 
@@ -17,54 +25,47 @@ Unlike ChatGPT (one-shot prompts) or Jasper (template-based), ReachGTM uses a st
 
 | Layer | Technology |
 |---|---|
-| Frontend | Next.js 16 (App Router), TanStack Query 5, Zustand 5, Tailwind CSS 4 |
-| API | FastAPI 0.136 (Python 3.11) |
-| Agents | LangGraph 1.2 (StateGraph + conditional routing) |
-| LLM | OpenAI gpt-4o-mini |
-| Embeddings | text-embedding-3-small (1536 dims) |
-| Vector Store | pgvector on PostgreSQL 16 (HNSW, m=16) |
-| Cache / Rate limit | Redis 7 (sliding window, 100 req/min per tenant) |
-| MCP Tools | Perplexity (research), Databar, Fetch, Attio (Phase 2) |
-| Observability | LangSmith Cloud |
-| Deployment | Cloudflare Workers (frontend) + Docker / VPS (backend) |
+| **Frontend** | Next.js 16 (App Router), TanStack Query 5, Zustand 5, Tailwind CSS 4 |
+| **API** | FastAPI 0.136 (Python 3.11) |
+| **Agents** | LangGraph 1.2 (`StateGraph` + conditional routing) |
+| **LLM** | OpenAI `gpt-4o-mini` |
+| **Embeddings** | `text-embedding-3-small` (1536 dims) |
+| **Vector Store** | `pgvector` on PostgreSQL 16 (HNSW index, `m=16`) + Row-Level Security |
+| **Cache / Rate Limit** | Redis 7 (sliding window, 100 req/min per tenant) |
+| **MCP Tools** | Perplexity (research), Databar, Fetch, Attio (Phase 2) |
+| **Observability** | LangSmith Cloud |
+| **Deployment** | Cloudflare Workers / OpenNext (frontend) + Docker / Railway / VPS (backend) |
 
 ---
 
 ## System Architecture
 
-```
-┌──────────────────┐     HTTPS      ┌──────────────────┐    HTTP    ┌──────────────────┐
-│  Cloudflare      │ ─────────────► │  FastAPI Backend  │ ─────────► │  FastAPI Agents  │
-│  Workers         │ ◄── SSE ─────  │  :8000            │           │  LangGraph :8001  │
-│  (OpenNext)      │                └──────────────────┘           └──────────────────┘
-│  Next.js 16      │                        │                               │
-└──────────────────┘                   asyncpg pool                    asyncpg pool
-                                             │                               │
-                                    ┌─────────────────┐         ┌──────────────────────┐
-                                    │  PostgreSQL 16   │         │  Redis 7             │
-                                    │  + pgvector      │         │  (rate limit, cache) │
-                                    │  HNSW index      │         └──────────────────────┘
-                                    └─────────────────┘
+```mermaid
+flowchart LR
+    FE[Cloudflare Workers / OpenNext<br/>Next.js 16 Frontend] -->|HTTPS| BE[FastAPI Backend :8000]
+    BE -. SSE Stream .-> FE
+    BE -->|HTTP| AG[FastAPI Agents<br/>LangGraph :8001]
+
+    BE -->|asyncpg pool + RLS| PG[(PostgreSQL 16<br/>+ pgvector HNSW)]
+    AG -->|asyncpg pool + RLS| PG
+    BE <--> RD[(Redis 7<br/>Rate Limit & Cache)]
+    AG <--> RD
 ```
 
 ---
 
-## Agent Architecture
+## Multi-Agent Workflow
 
-```
-START
-  ↓
-[orchestrator] ── routes based on state ──────────────────────┐
-  ↓ (no research)                                             │ (strategy exists)
-[research] → Perplexity MCP → ResearchReport                  │
-  ↓                                                           │
-[strategy] → GTMStrategy (ICP, channels, battlecards)         │
-  ↓ ◄─────────────────────────────────────────────────────────┘
-[content] → ContentAsset[] (cold emails, LinkedIn posts)
-  ↓
-[brand_alignment] → RAG retrieval → score → revise (max 2x) → validated assets
-  ↓
-END
+```mermaid
+flowchart TD
+    START([START]) --> ORCH[Orchestrator<br/>Routes Based on State]
+    ORCH -->|No Research Yet| RES[Research Agent<br/>Perplexity MCP → ResearchReport]
+    RES --> STRAT[Strategy Agent<br/>ICP, Channels, Battlecards]
+    ORCH -->|Strategy Exists| CONT
+    STRAT --> CONT[Content Agent<br/>Cold Emails & LinkedIn Posts]
+    CONT --> BRAND[Brand Alignment Agent<br/>pgvector RAG Retrieval & Scoring]
+    BRAND -->|Score < 0.7 · Max 2 Revisions| CONT
+    BRAND -->|Validated Assets| DONE([END])
 ```
 
 ---
@@ -73,42 +74,31 @@ END
 
 | Table | Description |
 |---|---|
-| `companies` | One row per tenant. `plan` = free/pro/enterprise |
-| `users` | Multi-seat team members with `role` = owner/admin/member |
+| `companies` | One row per tenant (`plan` = free / pro / enterprise) |
+| `users` | Multi-seat team members (`role` = owner / admin / member) |
 | `sessions` | Refresh token store (30-day expiry) |
-| `knowledge_documents` | Uploaded PDF/DOCX metadata |
-| `document_chunks` | 512-word chunks with 1536-dim pgvector embedding |
-| `strategies` | Generated GTMStrategy JSON (one per session) |
-| `content_assets` | Generated cold emails, LinkedIn posts, etc. |
+| `knowledge_documents` | Uploaded PDF / DOCX metadata |
+| `document_chunks` | 512-word chunks with 1536-dim `pgvector` embeddings |
+| `strategies` | Generated `GTMStrategy` JSON (one per session) |
+| `content_assets` | Generated cold emails, LinkedIn posts, and assets |
 | `company_memory` | Persistent key-value context across sessions |
 
-Row-Level Security enforced on all tenant tables via `SET LOCAL app.current_company_id`.
+Row-Level Security is enforced on all tenant tables via `SET LOCAL app.current_company_id = '{uuid}'`.
 
 ---
 
 ## Key Flows
 
-**1. Register & onboard**
-```
-POST /auth/register → JWT tokens → redirect to /knowledge → upload brand guide → indexed in pgvector
-```
-
-**2. Generate GTM strategy**
-```
-POST /strategy/generate → SSE stream → 5 agents run → ResearchReport + GTMStrategy + ContentAsset[] → persisted to DB
-```
-
-**3. Brand-aligned content**
-```
-content_node generates draft → brand_alignment_node retrieves brand chunks → scores 0-1 → revises if <0.7 → approved
-```
+1. **Register & Onboard:** `POST /auth/register` → JWT tokens → `/knowledge` → upload brand guide → indexed in `pgvector`.
+2. **Generate GTM Strategy:** `POST /strategy/generate` → real-time SSE stream → 5 LangGraph agents collaborate → `ResearchReport` + `GTMStrategy` + `ContentAsset[]` persisted to PostgreSQL.
+3. **Brand-Aligned Content:** `content` agent drafts assets → `brand_alignment` retrieves brand guide chunks → scores `0–1` → revises automatically if `< 0.7` (up to 2 passes) → approved.
 
 ---
 
 ## Project Structure
 
-```
-ReachGTM/
+```text
+ReachMarket/
 ├── shared/schemas.py          # Single source of truth — all Pydantic models
 ├── agents/                    # LangGraph agent service (port 8001)
 │   ├── app/graph/             # StateGraph, 5 nodes, conditional routing
@@ -121,40 +111,30 @@ ReachGTM/
 │   └── app/services/          # auth_service, knowledge_service, storage_service
 ├── frontend/                  # Next.js 16 App Router (port 3000)
 │   ├── app/                   # Pages (auth, dashboard, strategy, content, knowledge)
-│   ├── components/agent/      # AgentProgress (real), AgentEventFeed (stub)
+│   ├── components/agent/      # Real-time agent progress & event feed
 │   ├── hooks/                 # useAgentStream (SSE), useAuth
-│   └── lib/                   # axios API client, auth helpers, cn utility
+│   └── lib/                   # Axios API client, auth helpers
 ├── infra/
 │   ├── docker-compose.yml     # 5 services with healthchecks
-│   └── docker-compose.prod.yml # ECS resource limits + CloudWatch logging
+│   └── docker-compose.prod.yml# Production ECS resource limits & CloudWatch logging
 ├── docs/                      # Architecture, API, agents, deployment, epics
-├── .github/workflows/         # ci.yml (lint+test), deploy.yml (ECR+ECS+OIDC)
-└── CLAUDE.md                  # AI agent context file
+└── .github/workflows/         # CI (lint + test) and CD (ECR + ECS + OIDC)
 ```
-
----
-
-## Environments
-
-| Environment | URL | Deploy trigger |
-|---|---|---|
-| Local | http://localhost:3000 | `docker compose up --build` |
-| Staging | Auto-deploy on merge to `staging` | CI/CD |
-| Production | Merge `staging` → `main` | `deploy.yml` |
 
 ---
 
 ## Local Setup
 
 ```bash
-git clone https://github.com/yousef4git/ReachGTM.git
-cd ReachGTM
+git clone https://github.com/badrzah/ReachMarket.git
+cd ReachMarket
 cp .env.example .env
 # Required: OPENAI_API_KEY, JWT_SECRET (any 32-char random string)
 docker compose -f infra/docker-compose.yml up --build
 ```
 
-Verify:
+Verify services:
+
 ```bash
 curl http://localhost:8000/health   # {"service":"backend","status":"ok"}
 curl http://localhost:8001/health   # {"service":"agents","status":"ok"}
@@ -162,67 +142,38 @@ curl http://localhost:8001/health   # {"service":"agents","status":"ok"}
 
 ---
 
-## Roles & Permissions
+## Roles, Multi-Tenancy & MCP Tools
 
-| Role | Register | Invite | Generate strategy | Upload knowledge | Admin |
-|---|---|---|---|---|---|
-| owner | ✓ | ✓ | ✓ | ✓ | ✓ |
-| admin | — | ✓ | ✓ | ✓ | — |
-| member | — | — | ✓ | ✓ | — |
+| Role | Register | Invite | Generate Strategy | Upload Knowledge | Admin |
+|---|:---:|:---:|:---:|:---:|:---:|
+| `owner` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `admin` | — | ✓ | ✓ | ✓ | — |
+| `member` | — | — | ✓ | ✓ | — |
 
-All DB queries are filtered by `company_id` via PostgreSQL RLS — no application-level tenant checks needed.
-
----
-
-## Multi-Tenancy
-
-Shared-schema PostgreSQL with Row-Level Security. Each request sets `SET LOCAL app.current_company_id = '{uuid}'` via the asyncpg pool, which activates the RLS policy on every tenant table. The `postgres` superuser role bypasses RLS for migrations.
-
----
-
-## MCP Tools
-
-| Tool | Provider | Used by | Available |
+| MCP Tool | Provider | Used By | Phase |
 |---|---|---|---|
-| `perplexity.search` | Perplexity AI | Research agent | Epic 1 |
-| `databar.enrich` | Databar | Research agent | Epic 3 |
-| `fetch.url` | Fetch MCP | Research agent | Epic 3 |
+| `perplexity.search` | Perplexity AI | Research agent | Phase 1 |
+| `databar.enrich` | Databar | Research agent | Phase 1 |
+| `fetch.url` | Fetch MCP | Research agent | Phase 1 |
 | `attio.contacts` | Attio | Strategy agent | Phase 2 |
 
 ---
 
 ## Roadmap
 
-- [x] **Phase 1 (MVP)** — LangGraph agents, FastAPI, Next.js, pgvector, Docker, AWS ECS
-- [ ] **Phase 2** — Multi-seat teams, real-time collaboration, CRM connectors (HubSpot, Attio)
-- [ ] **Phase 3** — Analytics dashboard, A/B content variants, multi-region, SOC 2
-
----
-
-## Epics & PR Plan
-
-| Epic | Focus | PRs | Status |
-|---|---|---|---|
-| Epic 1 | Foundation scaffold | #1–#8 | In progress |
-| Epic 2 | Real agent implementations + SSE | #9–#18 | Planned |
-| Epic 3 | AWS production deployment | #19–#25 | Planned |
-| Epic 4 | Phase 2 features | Issues | Backlog |
-
-See `docs/epics/` for full PR breakdowns and acceptance criteria.
-
----
+- [x] **Phase 1 (MVP)** — LangGraph multi-agent graph, FastAPI, Next.js 16, `pgvector` + RLS, Docker, SSE streaming
+- [ ] **Phase 2** — Multi-seat collaboration, CRM connectors (HubSpot, Attio)
+- [ ] **Phase 3** — Analytics dashboard, A/B content variants, multi-region deployment
 
 ## Team
 
-| Name | Role | Area |
+| Name | Role | Focus Area |
 |---|---|---|
-| Yousef | Architecture lead | LangGraph, orchestration, infra |
-| Nawaf | Backend engineer | FastAPI, PostgreSQL, auth |
-| Bader | Frontend engineer | Next.js, SSE streaming UI |
-| Abdulrahem | ML engineer | RAG pipeline, pgvector, MCP tools |
-
----
+| **Yousef** | Architecture Lead | LangGraph, orchestration, infrastructure |
+| **Nawaf** | Backend Engineer | FastAPI, PostgreSQL, auth |
+| **Bader** | Frontend Engineer | Next.js 16, real-time SSE streaming UI |
+| **Abdulrahem** | ML Engineer | RAG pipeline, `pgvector`, MCP tools |
 
 ## License
 
-MIT © 2026 ReachGTM
+MIT © 2026 ReachGTM — see [`LICENSE`](LICENSE).
